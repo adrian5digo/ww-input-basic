@@ -1,53 +1,59 @@
 <template>
-    <input
-        v-if="content.type !== 'textarea'"
-        :key="'ww-input-basic-' + step"
-        ref="input"
-        v-bind="wwElementState.props.attributes || {}"
-        :value="value"
-        class="ww-input-basic"
-        :class="{
-            hideArrows: content.hideArrows && inputType === 'number',
-            'date-placeholder': content.type === 'date' && !value,
-            '-readonly': isReadonly,
-            editing: isEditing,
-        }"
-        :type="inputType"
-        :name="wwElementState.name"
-        :readonly="isReadonly || isEditing"
-        :required="content.required"
-        :autocomplete="content.autocomplete ? 'on' : 'off'"
-        :placeholder="wwLang.getText(content.placeholder)"
-        :style="style"
-        :min="min"
-        :max="max"
-        :step="stepAttribute"
-        @input="handleManualInput($event)"
-        @blur="onBlur($event)"
-        @focus="isReallyFocused = true"
-    />
-    <textarea
-        v-else
-        ref="input"
-        v-bind="wwElementState.props.attributes || {}"
-        :value="value"
-        class="ww-input-basic"
-        :class="{ editing: isEditing }"
-        :type="content.type"
-        :name="wwElementState.name"
-        :readonly="isReadonly || isEditing"
-        :required="content.required"
-        :placeholder="wwLang.getText(content.placeholder)"
-        :style="[style, { resize: content.resize ? '' : 'none' }]"
-        :rows="content.rows"
-        @input="handleManualInput($event)"
-        @focus="isReallyFocused = true"
-        @blur="isReallyFocused = false"
-    />
+    <div class="concert-passport" :style="passportStyle">
+        <!-- Passport Header -->
+        <div class="passport-header" :style="headerStyle">
+            <div class="passport-icon">🎵</div>
+            <div class="passport-title">{{ content.title || 'Concert Passport' }}</div>
+            <div class="passport-subtitle">
+                {{ stamps.length }} {{ stamps.length === 1 ? 'concert' : 'concerts' }} attended
+            </div>
+        </div>
+
+        <!-- Stamps Grid -->
+        <div class="stamps-grid" :style="gridStyle">
+            <div
+                v-for="(stamp, index) in stamps"
+                :key="stamp.id || index"
+                class="stamp"
+                :class="{ 'stamp--used': true }"
+                :style="stampItemStyle(stamp)"
+                @click="onStampClick(stamp, index)"
+            >
+                <div class="stamp-border">
+                    <div class="stamp-content">
+                        <div class="stamp-artist">{{ stamp.artist || stamp.name }}</div>
+                        <div class="stamp-divider"></div>
+                        <div class="stamp-name">{{ stamp.name }}</div>
+                        <div class="stamp-date">{{ formatDate(stamp.date) }}</div>
+                        <div class="stamp-venue">{{ stamp.venue }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Add Concert Button -->
+            <div
+                v-if="content.showAddButton !== false"
+                class="stamp stamp--add"
+                :style="addStampStyle"
+                @click="onAddStamp"
+            >
+                <div class="stamp-border stamp-border--add">
+                    <div class="stamp-add-icon">+</div>
+                    <div class="stamp-add-label">{{ content.addButtonLabel || 'Add Concert' }}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Empty State -->
+        <div v-if="stamps.length === 0" class="empty-state">
+            <div class="empty-icon">🎟️</div>
+            <div class="empty-message">{{ content.emptyMessage || 'No concerts yet. Start your journey!' }}</div>
+        </div>
+    </div>
 </template>
 
 <script>
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 
 export default {
     props: {
@@ -59,287 +65,276 @@ export default {
         uid: { type: String, required: true },
         wwElementState: { type: Object, required: true },
     },
-    emits: ['trigger-event', 'add-state', 'remove-state', 'update:content:effect'],
+    emits: ['trigger-event', 'update:content:effect'],
     setup(props) {
-        const type = computed(() => {
-            if (Object.keys(props.wwElementState.props).includes('type')) {
-                return props.wwElementState.props.type;
-            }
-            return props.content.type;
-        });
-        const step = computed(() => {
-            if (['decimal', 'number'].includes(type.value)) return props.content.step;
-            if ('time' === type.value) return props.content.timePrecision || 1;
-            return 1;
-        });
-        function formatValue(value) {
-            if (type.value !== 'decimal') return value;
-            if (!value && value !== 0) return '';
-            value = `${value}`.replace(',', '.');
-            const length = value.indexOf('.') !== -1 ? props.content.precision.split('.')[1].length : 0;
-            const newValue = parseFloat(Number(value).toFixed(length).replace(',', '.'));
-            return newValue;
-        }
-
-        const { value: variableValue, setValue } = wwLib.wwVariable.useComponentVariable({
+        const { value: stamps, setValue: setStamps } = wwLib.wwVariable.useComponentVariable({
             uid: props.uid,
-            name: 'value',
-            type: computed(() => (['decimal', 'number'].includes(type.value) ? 'number' : 'string')),
-            defaultValue: computed(() => (props.content.value === undefined ? '' : formatValue(props.content.value))),
+            name: 'stamps',
+            type: 'array',
+            defaultValue: computed(() => props.content.stamps || []),
         });
 
-        const inputRef = ref('input');
-
-        return {
-            variableValue,
-            setValue,
-            formatValue,
-            step,
-            type,
-            inputRef,
-        };
-    },
-    data() {
-        return {
-            paddingLeft: '0px',
-            isReallyFocused: false,
-            isDebouncing: false,
-        };
+        return { stamps, setStamps };
     },
     computed: {
+        /* wwEditor:start */
         isEditing() {
-            /* wwEditor:start */
             return this.wwEditorState.editMode === wwLib.wwEditorHelper.EDIT_MODES.EDITION;
-            /* wwEditor:end */
-            // eslint-disable-next-line no-unreachable
-            return false;
         },
-        value() {
-            return this.variableValue;
-        },
-        delay() {
-            return wwLib.wwUtils.getLengthUnit(this.content.debounceDelay)[0];
-        },
-        style() {
-            const style = {
-                ...wwLib.wwUtils.getTextStyleFromContent(this.content),
-                '--placeholder-color': this.content.placeholderColor,
+        /* wwEditor:end */
+        passportStyle() {
+            return {
+                backgroundColor: this.content.passportBgColor || '#1a1a2e',
+                borderRadius: this.content.borderRadius || '16px',
+                padding: this.content.padding || '20px',
+                fontFamily: this.content.fontFamily || 'inherit',
+                minHeight: this.content.minHeight || '200px',
             };
-            delete style['whiteSpaceCollapse']; //Create a visual bug in Firefox
-            delete style['whiteSpace']; //Create a visual bug in Firefox
-
-            return style;
         },
-        inputType() {
-            if (!this.content) return 'text';
-            if (this.content.type === 'password') {
-                return this.content.displayPassword ? 'text' : 'password';
-            }
-            return this.content.type === 'decimal' ? 'number' : this.content.type;
+        headerStyle() {
+            return {
+                color: this.content.headerColor || '#e2c27d',
+            };
         },
-        isReadonly() {
-            /* wwEditor:start */
-            if (this.wwEditorState.isSelected) {
-                return this.wwElementState.states.includes('readonly');
-            }
-            /* wwEditor:end */
-            return this.wwElementState.props.readonly === undefined
-                ? this.content.readonly
-                : this.wwElementState.props.readonly;
+        gridStyle() {
+            return {
+                gridTemplateColumns: `repeat(${this.content.columns || 2}, 1fr)`,
+                gap: this.content.gap || '12px',
+            };
         },
-        isFocused() {
-            /* wwEditor:start */
-            if (this.wwEditorState.isSelected) {
-                return this.wwElementState.states.includes('focus');
-            }
-            /* wwEditor:end */
-            return this.isReallyFocused;
-        },
-        stepAttribute() {
-            return !this.isFocused && this.inputType === 'number' ? 'any' : this.step;
-        },
-        min() {
-            if (this.type === 'date') {
-                return this.content.minDate;
-            } else {
-                return this.content.min;
-            }
-        },
-        max() {
-            if (this.type === 'date') {
-                return this.content.maxDate;
-            } else {
-                return this.content.max;
-            }
+        addStampStyle() {
+            return {
+                '--stamp-color': this.content.addButtonColor || '#4a4a6a',
+                '--stamp-text-color': this.content.addButtonTextColor || '#9090b0',
+            };
         },
     },
     watch: {
-        'content.value'(newValue) {
-            if (this.type === 'decimal') newValue = this.formatValue(newValue);
-            if (newValue === this.value) return;
-            this.setValue(newValue);
-            this.$emit('trigger-event', { name: 'initValueChange', event: { value: newValue } });
+        'content.stamps'(newStamps) {
+            if (!newStamps) return;
+            this.setStamps(newStamps);
         },
-        isReadonly: {
-            immediate: true,
-            handler(value) {
-                if (value) {
-                    this.$emit('add-state', 'readonly');
-                } else {
-                    this.$emit('remove-state', 'readonly');
-                }
-            },
-        },
-        /* wwEditor:start */
-        'content.precision'(newValue, OldValue) {
-            if (newValue === OldValue) return;
-            const value = this.formatValue(this.value);
-            this.setValue(value);
-        },
-        /* wwEditor:end */
-        'content.timePrecision'(value) {
-            if (typeof this.value !== 'string') return;
-            else if (value === 3600) this.setValue(this.value.slice(0, 2));
-            else if (value === 60) this.setValue(this.value.slice(0, 5));
-            else if (value === 1) this.setValue(this.value.slice(0, 8));
-        },
-        isReallyFocused(isFocused, wasFocused) {
-            if (isFocused && !wasFocused) {
-                this.$emit('trigger-event', { name: 'focus' });
-            } else if (!isFocused && wasFocused) {
-                this.$emit('trigger-event', { name: 'blur' });
-            }
-        },
-        isFocused: {
-            immediate: true,
-            handler(value) {
-                if (value) {
-                    this.$emit('add-state', 'focus');
-                } else {
-                    this.$emit('remove-state', 'focus');
-                }
-            },
-        },
-    },
-    mounted() {
-        wwLib.getFrontDocument().addEventListener('keyup', this.onKeyEnter);
-
-        if (this.value !== this.$refs.input.value) {
-            this.$refs.input.value = this.value;
-        }
     },
     methods: {
-        handleManualInput(event) {
-            const value = event.target.value;
-            let newValue;
-            if (this.inputType === 'number' && (event.data === '.' || event.data === ',') && value === '') {
-                // I dont know why, but 10. is not a valid number, and event.target.value is empty at this moment
-                // It's probably depending on the system local, so i have put the ',' usecase as well
-                // Returning here prevent the value to be set to null then blinking
-                return;
-            } else if (this.inputType === 'number' && (value === 0 || (value && value.length))) {
-                try {
-                    newValue = parseFloat(value);
-                } catch (error) {
-                    newValue = value;
-                }
-            } else {
-                newValue = value;
-            }
-            if (newValue === this.value) return;
-            this.setValue(newValue);
-            if (this.content.debounce) {
-                this.isDebouncing = true;
-                if (this.debounce) {
-                    clearTimeout(this.debounce);
-                }
-                this.debounce = setTimeout(() => {
-                    this.$emit('trigger-event', {
-                        name: 'change',
-                        event: { domEvent: event, value: newValue },
-                    });
-                    this.isDebouncing = false;
-                }, this.delay);
-            } else {
-                this.$emit('trigger-event', { name: 'change', event: { domEvent: event, value: newValue } });
+        stampItemStyle(stamp) {
+            return {
+                '--stamp-color': stamp.color || this.content.stampColor || '#c0392b',
+                '--stamp-text-color': this.content.stampTextColor || '#ffffff',
+            };
+        },
+        formatDate(date) {
+            if (!date) return '';
+            try {
+                return new Date(date).toLocaleDateString(undefined, {
+                    year: 'numeric',
+                    month: 'short',
+                    day: 'numeric',
+                });
+            } catch {
+                return date;
             }
         },
-        onKeyEnter(event) {
-            if (event.key === 'Enter' && this.isReallyFocused)
-                this.$emit('trigger-event', { name: 'onEnterKey', event: { value: this.value } });
+        onStampClick(stamp, index) {
+            this.$emit('trigger-event', { name: 'stampClick', event: { stamp, index } });
         },
-        onBlur(event) {
-            this.correctDecimalValue(event);
-            this.isReallyFocused = false;
-        },
-        correctDecimalValue(event) {
-            if (this.content.type === 'decimal') {
-                const newValue = this.formatValue(this.value);
-
-                if (newValue === this.value) return;
-                this.setValue(newValue);
-                this.$emit('trigger-event', { name: 'change', event: { domEvent: event, value: newValue } });
-            }
+        onAddStamp() {
+            /* wwEditor:start */
+            if (this.isEditing) return;
+            /* wwEditor:end */
+            this.$emit('trigger-event', { name: 'addStamp', event: {} });
         },
         // /!\ Use externally
-        focusInput() {
-            if (this.isReadonly) return;
-            const el = this.$refs.input;
-            if (el) el.focus();
+        addConcertStamp(stamp) {
+            const newStamp = {
+                id: stamp.id || Date.now().toString(),
+                name: stamp.name || 'Concert',
+                artist: stamp.artist || '',
+                date: stamp.date || new Date().toISOString().split('T')[0],
+                venue: stamp.venue || '',
+                color: stamp.color || this.content.stampColor || '#c0392b',
+            };
+            const updatedStamps = [...this.stamps, newStamp];
+            this.setStamps(updatedStamps);
+            this.$emit('trigger-event', { name: 'stampAdded', event: { stamp: newStamp, stamps: updatedStamps } });
         },
-        selectInput() {
-            const el = this.$refs.input;
-            if (el) el.select();
+        removeConcertStamp(id) {
+            const updatedStamps = this.stamps.filter(s => s.id !== id);
+            this.setStamps(updatedStamps);
+            this.$emit('trigger-event', { name: 'stampRemoved', event: { id, stamps: updatedStamps } });
+        },
+        clearStamps() {
+            this.setStamps([]);
+            this.$emit('trigger-event', { name: 'stampsCleared', event: { stamps: [] } });
         },
     },
 };
 </script>
 
 <style lang="scss" scoped>
-.ww-input-basic {
-    outline: none;
-    border: none;
+.concert-passport {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-sizing: border-box;
+    width: 100%;
+}
+
+.passport-header {
+    text-align: center;
+    padding-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+
+    .passport-icon {
+        font-size: 28px;
+        margin-bottom: 4px;
+    }
+
+    .passport-title {
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+    }
+
+    .passport-subtitle {
+        font-size: 12px;
+        opacity: 0.6;
+        margin-top: 4px;
+        letter-spacing: 1px;
+    }
+}
+
+.stamps-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 12px;
+}
+
+.stamp {
+    cursor: pointer;
+    transition: transform 0.15s ease;
+
+    &:active {
+        transform: scale(0.97);
+    }
+}
+
+.stamp-border {
+    border: 3px solid var(--stamp-color, #c0392b);
+    border-radius: 8px;
+    padding: 12px 10px;
     position: relative;
-    isolation: isolate;
-    &::placeholder {
-        color: var(--placeholder-color, #000000ad);
-        font-family: inherit;
-        font-size: inherit;
-        font-weight: inherit;
-        line-height: inherit;
-        text-decoration: inherit;
-        letter-spacing: inherit;
-        word-spacing: inherit;
+    background: transparent;
+
+    /* Perforated edge effect */
+    &::before,
+    &::after {
+        content: '';
+        position: absolute;
+        left: -8px;
+        right: -8px;
+        height: 0;
+        border-top: 2px dashed var(--stamp-color, #c0392b);
+        opacity: 0.4;
+    }
+    &::before {
+        top: 6px;
+    }
+    &::after {
+        bottom: 6px;
+    }
+}
+
+.stamp-content {
+    text-align: center;
+    color: var(--stamp-text-color, #ffffff);
+
+    .stamp-artist {
+        font-size: 14px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        color: var(--stamp-color, #c0392b);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
-    &.date-placeholder {
-        color: var(--placeholder-color, #000000ad);
-        font-family: inherit;
-        font-size: inherit;
-        font-weight: inherit;
-        line-height: inherit;
-        text-decoration: inherit;
-        letter-spacing: inherit;
-        word-spacing: inherit;
+    .stamp-divider {
+        width: 100%;
+        height: 1px;
+        background: var(--stamp-color, #c0392b);
+        opacity: 0.5;
+        margin: 6px 0;
     }
 
-    &.hideArrows::-webkit-outer-spin-button,
-    &.hideArrows::-webkit-inner-spin-button {
-        -webkit-appearance: none;
-        margin: 0;
-    }
-    &.hideArrows {
-        -moz-appearance: textfield;
-    }
-
-    &.-readonly {
-        cursor: inherit;
+    .stamp-name {
+        font-size: 11px;
+        font-weight: 600;
+        opacity: 0.9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
 
-    /* wwEditor:start */
-    &.editing {
-        cursor: initial !important;
+    .stamp-date {
+        font-size: 10px;
+        opacity: 0.7;
+        margin-top: 4px;
+        font-style: italic;
     }
-    /* wwEditor:end */
+
+    .stamp-venue {
+        font-size: 10px;
+        opacity: 0.6;
+        margin-top: 2px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+}
+
+.stamp-border--add {
+    border-style: dashed;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 90px;
+
+    &::before,
+    &::after {
+        display: none;
+    }
+}
+
+.stamp-add-icon {
+    font-size: 24px;
+    color: var(--stamp-text-color, #9090b0);
+    line-height: 1;
+}
+
+.stamp-add-label {
+    font-size: 11px;
+    color: var(--stamp-text-color, #9090b0);
+    margin-top: 6px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.empty-state {
+    text-align: center;
+    padding: 24px 0;
+    color: rgba(255, 255, 255, 0.4);
+
+    .empty-icon {
+        font-size: 36px;
+        margin-bottom: 8px;
+    }
+
+    .empty-message {
+        font-size: 13px;
+        font-style: italic;
+    }
 }
 </style>
